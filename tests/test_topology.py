@@ -63,10 +63,10 @@ class TopologyTests(unittest.TestCase):
         (self.server / 'usercache.json').write_text(json.dumps([{'name': OLD, 'uuid': OU}]))
         actual = worker.moves
         calls = []
-        def change(cfg, ident):
+        def change(cfg, ident, job_id):
             calls.append(1)
             (self.server / 'new.json').write_text('{}') if len(calls) == 1 else None
-            return actual(cfg, ident)
+            return actual(cfg, ident, job_id)
         with patch.object(worker, 'moves', side_effect=change):
             report, _ = worker.discover_plan(self.cfg, self.job(), self.root / 'run')
         self.assertTrue(report['ready'])

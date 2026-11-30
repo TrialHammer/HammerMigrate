@@ -513,6 +513,7 @@ class DistributedTests(unittest.TestCase):
         runtime.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + ' "$@"\n')
         runtime.chmod(0o755)
         self.cfg["python"] = "python runtime/python"
+        self.cfg["scanThreads"] = 2
         common.save(self.config, self.cfg)
         binaries = self.root / "binaries"
         binaries.mkdir()
@@ -547,6 +548,12 @@ class DistributedTests(unittest.TestCase):
                 log.seek(0)
                 self.assertTrue(marker.exists(), log.read())
             self.assert_identity(OLD if reverse else NEW, OU if reverse else NU)
+            if not reverse:
+                for server in self.cfg["servers"]:
+                    path = worker.state(self.cfg) / "participants" / server / "runs" / job["id"] / "progress.json"
+                    progress = common.load(path)
+                    self.assertEqual(progress["physicalWorkers"], 2)
+                    self.assertTrue(progress["physicalWorkerPids"])
             for p, marker, _ in processes:
                 p.send_signal(signal.SIGTERM)
                 self.assertEqual(p.wait(timeout=5), 0)

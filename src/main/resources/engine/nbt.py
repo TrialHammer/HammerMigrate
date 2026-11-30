@@ -150,6 +150,7 @@ def role(path, key, location, identity):
             ".lastoutput",
             ".messages",
             ".customname",
+            ".minecraft:custom_name",
         )
     ):
         return "preserve"

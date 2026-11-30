@@ -144,7 +144,7 @@ class Sandbox(unittest.TestCase):
 
     def test_merge_does_not_suppress_unhandled_target_collision(self):
         ident = identity.Identity(OLD, NEW, merge=True)
-        ident.scalar(NEW, "name", "fixture")
+        ident.scalar(NEW, "unknown", "fixture")
         self.assertTrue(ident.collisions)
         self.assertFalse(
             worker.job_identity(
@@ -156,6 +156,40 @@ class Sandbox(unittest.TestCase):
                 self.cfg, {"old": OLD, "new": NEW, "premium": False, "merge": True}
             ).merge
         )
+
+    def test_merge_duplicate_player_files_and_restore_both(self):
+        from files import moves
+        directory = self.server / "world/playerdata"
+        directory.mkdir(parents=True)
+        old_file, new_file = (directory / f"{u}.dat" for u in (OU, NU))
+        old_file.write_bytes(b"old inventory")
+        new_file.write_bytes(b"target inventory")
+        ident = identity.Identity(OLD, NEW, merge=True)
+        actions = moves(self.cfg, ident, "merge-test")
+        self.assertFalse(ident.collisions)
+        self.assertEqual(len(actions), 2)
+        archive = Path(self.cfg["networkRoot"]) / actions[0]["target"]
+        first = worker.path_proof(new_file)
+        second = worker.path_proof(old_file)
+        worker.perform(self.cfg, actions[0], proof=first)
+        worker.perform(self.cfg, actions[1], proof=second)
+        self.assertEqual(new_file.read_bytes(), b"old inventory")
+        self.assertEqual(archive.read_bytes(), b"target inventory")
+        worker.perform(self.cfg, actions[1], reverse=True, proof=second)
+        worker.perform(self.cfg, actions[0], reverse=True, proof=first)
+        self.assertEqual(old_file.read_bytes(), b"old inventory")
+        self.assertEqual(new_file.read_bytes(), b"target inventory")
+
+    def test_shopkeepers_only_edits_identity_prefix(self):
+        from files import transform
+        p = self.server / "plugins/Shopkeepers/trade-logs/trades.csv"
+        tail = b'opaque,"bad"json,more,bytes\r\n'
+        header = b'"time","player_uuid","player_name","shop_uuid","shop_type","shop_world","shop_x","shop_y","shop_z","shop_owner_uuid","shop_owner_name","item"\r\n'
+        prefix = f'"date","{OU}","{OLD}","{NU}","shop","world","1","2","3","{OU}","{OLD}",'.encode()
+        ident = identity.Identity(OLD, NEW, merge=True)
+        out, _ = transform(p, "csv", header + prefix + tail, ident)
+        self.assertEqual(out, header + prefix.replace(OU.encode(), NU.encode()).replace(OLD.encode(), NEW.encode()) + tail)
+        self.assertFalse(ident.unknown or ident.collisions)
 
     def fixture_files(self):
         player = self.server / "world/playerdata" / f"{OU}.dat"

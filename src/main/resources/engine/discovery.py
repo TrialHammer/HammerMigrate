@@ -62,6 +62,7 @@ def iter_files(cfg, skipped=None, issues=None):
                 p = parent / name
                 if (
                     name in excludes
+                    or name == ".assetCache" and p.relative_to(base).parts[:2] == ("plugins", "Nexo")
                     or name == "cache"
                     and parent == base
                     or HISTORY.search(name)

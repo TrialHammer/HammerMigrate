@@ -12,6 +12,58 @@ from discovery import HISTORY
 PLAYER_FILES = {"usercache.json", "ops.json", "whitelist.json", "banned-players.json"}
 
 
+def contains_identity(raw, ident, target=False):
+    name = ident.new if target else ident.old
+    uid = ident.new_uuid if target else ident.old_uuid
+    binary = ident.raw_new if target else ident.raw_old
+    lowered = raw.lower()
+    return (
+        binary in raw or uid.encode() in lowered or uid.replace("-", "").encode() in lowered
+        or re.search(rb"(?<![A-Za-z0-9_])" + re.escape(name.encode()) + rb"(?![A-Za-z0-9_])", raw, re.I)
+    )
+
+
+def render_yaml(value):
+    text = yaml.safe_dump(value, sort_keys=False, allow_unicode=True)
+    if parse_yaml(text) != value:
+        raise ValueError("Structured YAML merge roundtrip failed")
+    return text.encode()
+
+
+def shopkeepers_log(raw, ident, location):
+    # Shopkeepers' item metadata can contain unescaped CSV quotes and commas.
+    # Its leading identity fields are stable; leave the metadata tail verbatim.
+    lines = raw.decode("utf8").splitlines(keepends=True)
+    header = next((i for i, line in enumerate(lines) if line.strip() not in ("", ",")), None)
+    prefix = ["time", "player_uuid", "player_name", "shop_uuid", "shop_type",
+              "shop_world", "shop_x", "shop_y", "shop_z", "shop_owner_uuid", "shop_owner_name"]
+    if header is None or next(csv.reader([lines[header]]))[:len(prefix)] != prefix:
+        raise ValueError("Unsupported Shopkeepers trade log header")
+    field = re.compile(r'(?:"(?:[^"]|"")*"|[^",\r\n]*),')
+    for index in range(header + 1, len(lines)):
+        line = lines[index]
+        pos = 0
+        edits = []
+        for key in prefix:
+            match = field.match(line, pos)
+            if not match:
+                if contains_identity(line.encode(), ident):
+                    raise ValueError("Malformed Shopkeepers trade identity prefix")
+                edits.clear()
+                break
+            token = match.group()[:-1]
+            if key in ("player_uuid", "player_name", "shop_owner_uuid", "shop_owner_name"):
+                value = next(csv.reader([token]))[0] if token else ""
+                result = ident.scalar(value, "uuid" if key.endswith("_uuid") else "name", location + "." + key)
+                if result != value:
+                    edits.append((pos, match.end() - 1, '"' + result.replace('"', '""') + '"'))
+            pos = match.end()
+        for start, end, value in reversed(edits):
+            line = line[:start] + value + line[end:]
+        lines[index] = line
+    return "".join(lines).encode()
+
+
 def sparse_patch(before, after):
     # Region layout keeps existing offsets. Record only touched sectors and appended bytes.
     if len(after) < len(before):
@@ -30,6 +82,39 @@ def sparse_patch(before, after):
 def transform(p, kind, raw, ident):
     loc = str(p)
     table = "players/" + loc if p.name in PLAYER_FILES else loc
+    lower = loc.lower()
+    if (
+        p.name == "console_history" and p.parent.name == ".paper"
+        or p.name == ".console_history"
+        or lower.endswith("/vulcan/violations.txt")
+    ):
+        if contains_identity(raw, ident):
+            ident.note("preserved", loc, "Historical commands or violations")
+        return raw, []
+    if lower.endswith("/dynmap/ids-by-ip.txt"):
+        obj = parse_yaml(raw.decode("utf8"))
+        if obj is None and not raw.strip():
+            return raw, []
+        if not isinstance(obj, dict) or not all(
+            isinstance(names, list) and all(isinstance(name, str) for name in names)
+            for names in obj.values()
+        ):
+            raise ValueError("Unsupported dynmap IP cache format")
+        result = {}
+        for address, names in obj.items():
+            values = [ident.scalar(name, "name", loc + ".players[]") for name in names]
+            if ident.merge and values != names:
+                seen = False
+                deduped = []
+                for value in values:
+                    if value.casefold() == ident.new.casefold():
+                        if seen:
+                            continue
+                        seen = True
+                    deduped.append(value)
+                values = deduped
+            result[address] = values
+        return (render_yaml(result) if result != obj else raw), []
     if kind == "region":
         return nbt.region(raw, p, ident)
     if kind == "nbt":
@@ -41,6 +126,10 @@ def transform(p, kind, raw, ident):
             return raw, []
         return (nbt.lz4(changed, True) if raw.startswith(b"LZ4Block") else changed), []
     if kind == "csv":
+        if "/shopkeepers/trade-logs/" in lower:
+            if not (contains_identity(raw, ident) or contains_identity(raw, ident, target=True)):
+                return raw, []
+            return shopkeepers_log(raw, ident, loc), []
         text = raw.decode("utf8")
         # Shopkeepers trade logs may start with a one-character metadata row
         # before the actual CSV header. Keep that row byte-for-byte while
@@ -139,10 +228,50 @@ def transform(p, kind, raw, ident):
     if kind in ("yaml", "json"):
         text = raw.decode("utf8")
         obj = parse_yaml(text) if kind == "yaml" else parse_json(text)
+        if ident.merge and lower.endswith("/deluxetags/userdata/player_tags.yml") and isinstance(obj, dict):
+            source = [k for k in obj if ident.raw_uuid(k) == ident.raw_old]
+            target = [k for k in obj if ident.raw_uuid(k) == ident.raw_new]
+            if source and target:
+                if len(source) != 1 or len(target) != 1 or not all(isinstance(obj[k], str) for k in source + target):
+                    raise ValueError("Ambiguous DeluxeTags selected tag")
+                merged = dict(obj)
+                merged[target[0]] = merged.pop(source[0])
+                ident.note("changes", loc + "#selected-tag", source[0])
+                return render_yaml(merged), []
+        if ident.merge and p.name == "usercache.json" and isinstance(obj, list):
+            selected = {uid: [] for uid in (ident.raw_old, ident.raw_new)}
+            for index, row in enumerate(obj):
+                if not isinstance(row, dict):
+                    continue
+                uid = ident.raw_uuid(row.get("uuid"))
+                name = row.get("name")
+                if isinstance(name, str) and (
+                    name.casefold() == ident.old.casefold() and uid != ident.raw_old
+                    or name.casefold() == ident.new.casefold() and uid != ident.raw_new
+                ):
+                    raise ValueError("Player cache name bound to another UUID")
+                if uid in selected:
+                    selected[uid].append(index)
+            old_rows, new_rows = selected[ident.raw_old], selected[ident.raw_new]
+            if old_rows and new_rows:
+                if len(old_rows) != 1 or len(new_rows) != 1:
+                    raise ValueError("Ambiguous player cache rows")
+                idx = old_rows[0]
+                merged = ident.merge_maps(obj[idx], obj[new_rows[0]])
+                obj = [merged if i == idx else v for i, v in enumerate(obj) if i != new_rows[0]]
         changed = ident.structured(obj, table, loc)
         if changed == obj:
             return raw, []
         if kind == "yaml":
+            if "/realisticseasons/" in lower or "/cargowhitelist/" in lower:
+                def shape(v):
+                    if isinstance(v, dict):
+                        return (len(v), tuple(shape(x) for x in v.values()))
+                    if isinstance(v, list):
+                        return (len(v), tuple(shape(x) for x in v))
+                    return None
+                if shape(obj) != shape(changed):
+                    return render_yaml(changed), []
             edits = []
             seen = set()
 
@@ -274,9 +403,23 @@ def transform(p, kind, raw, ident):
     return raw, []
 
 
-def moves(cfg, ident):
+def merge_file_type(path):
+    parts = [s.lower() for s in path.parts]
+    if path.parent.name in ("playerdata", "data") and (
+        "playerdata" in parts or "players" in parts
+    ) and path.suffix in (".dat", ".dat_old"):
+        return "playerdata"
+    if path.suffix == ".json" and path.parent.name in ("stats", "advancements"):
+        return "json"
+    if path.suffix == ".json" and parts[-4:-1] == ["plugins", "imageframe", "players"]:
+        return "json"
+    return None
+
+
+def moves(cfg, ident, job_id=None):
     root = Path(cfg["networkRoot"])
     result = []
+    collisions = []
     skip = set(cfg.get("exclude", [])) | {
         "HammerMigrate",
         "libraries",
@@ -365,7 +508,7 @@ def moves(cfg, ident):
                         "Source-named path needs a player-storage context or field rule",
                     )
                 if target_name and role == "name":
-                    ident.note("collisions", str(p), "Existing target username path")
+                    collisions.append((p, "Existing target username path"))
                 if raw_uuid == ident.raw_old:
                     changed = (
                         ident.new_uuid
@@ -373,19 +516,41 @@ def moves(cfg, ident):
                         else ident.new_uuid.replace("-", "")
                     ) + name[len(token) :]
                 if raw_uuid == ident.raw_new:
-                    ident.note("collisions", str(p), "Existing target UUID path")
+                    collisions.append((p, "Existing target UUID path"))
                 if changed != name:
+                    target = p.with_name(changed)
+                    action = {
+                        "kind": "move",
+                        "source": str(p.relative_to(root)),
+                        "target": str(target.relative_to(root)),
+                        "directory": p.is_dir(),
+                    }
                     if any(
                         n != name and n.lower() == changed.lower()
                         for n in os.listdir(parent)
                     ):
-                        ident.note("collisions", str(p), "Destination already exists")
-                    result.append(
-                        {
-                            "kind": "move",
-                            "source": str(p.relative_to(root)),
-                            "target": str(p.with_name(changed).relative_to(root)),
-                            "directory": p.is_dir(),
-                        }
-                    )
-    return sorted(result, key=lambda x: (-len(Path(x["source"]).parts), x["source"]))
+                        semantic = merge_file_type(p)
+                        if (
+                            ident.merge and semantic and p.is_file()
+                            and target.is_file() and not target.is_symlink()
+                            and job_id and re.fullmatch(r"[A-Za-z0-9_-]+", job_id)
+                        ):
+                            retired = root / server / "plugins/HammerMigrate/retired" / job_id / target.relative_to(root / server)
+                            if not retired.exists():
+                                action["displace"] = str(retired.relative_to(root))
+                                action["mergeFileType"] = semantic
+                            else:
+                                ident.note("collisions", str(p), "Target archive already exists")
+                        else:
+                            ident.note("collisions", str(p), "Destination already exists")
+                    result.append(action)
+    displaced = {root / a["target"] for a in result if "displace" in a}
+    for p, reason in collisions:
+        if p not in displaced and not (ident.merge and merge_file_type(p) and p.is_file()):
+            ident.note("collisions", str(p), reason)
+    actions = []
+    for action in sorted(result, key=lambda x: (-len(Path(x["source"]).parts), x["source"])):
+        if "displace" in action:
+            actions.append({"kind": "move", "source": action["target"], "target": action["displace"], "directory": False})
+        actions.append(action)
+    return actions

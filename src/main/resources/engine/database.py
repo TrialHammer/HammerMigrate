@@ -5,7 +5,7 @@ from pathlib import Path
 import pymysql
 from common import dumps, decode, sha, safe_path
 from discovery import credentials
-from relational import merge_operations
+from relational import merge_operations, repoint_plan_users
 
 JAR = None
 
@@ -623,6 +623,18 @@ class Database:
                 }
             )
             ops += changes
+        if identity.merge and self.kind == "mysql":
+            repoint_plan_users(self, tables, ops)
+            actual = collections.defaultdict(list)
+            for op in ops:
+                actual[op["table"]].append(op)
+            for item in inventory:
+                changes = actual[item["table"]]
+                item["changedRows"] = len(changes)
+                item["method"] = sorted({
+                    op.get("method", "transactional-update/primary-key-move")
+                    for op in changes
+                })
         if tables != self.tables():
             raise ValueError("Database schema changed during scan")
         return ops, inventory

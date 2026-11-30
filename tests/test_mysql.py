@@ -114,6 +114,30 @@ class MySQLTests(unittest.TestCase):
             self.db.mutate(ops)
         self.assertEqual(snapshot(),before)
 
+    def test_plan_merge_repoints_children_and_rolls_back(self):
+        self.db.execute("INSERT INTO plan_users VALUES (52,%s,%s)", (NU, NEW))
+        self.db.execute("INSERT INTO plan_sessions VALUES (10,52)")
+        self.db.execute("CREATE TABLE plan_user_info(id INT PRIMARY KEY,user_id INT,server_id INT,FOREIGN KEY(user_id) REFERENCES plan_users(id)) ENGINE=InnoDB")
+        self.db.execute("INSERT INTO plan_user_info VALUES (1,42,1),(2,52,1),(3,52,2)")
+        self.db.commit()
+        def snapshot():
+            return {
+                table: self.db.execute("SELECT * FROM " + table + " ORDER BY id")["rows"]
+                for table in ("plan_users", "plan_sessions", "plan_user_info")
+            }
+        before = snapshot()
+        ident = identity.Identity(OLD, NEW, merge=True)
+        ops, _ = self.db.plan(ident)
+        self.db.validate(ops)
+        self.assertFalse(ident.collisions or ident.unknown)
+        self.db.mutate(ops, identity=ident)
+        after = snapshot()
+        self.assertEqual(after["plan_users"], [dict(id=42, uuid=NU, name=NEW)])
+        self.assertEqual(after["plan_sessions"], [dict(id=9, user_id=42), dict(id=10, user_id=42)])
+        self.assertEqual(after["plan_user_info"], [dict(id=1, user_id=42, server_id=1), dict(id=3, user_id=42, server_id=2)])
+        self.db.mutate(ops, reverse=True)
+        self.assertEqual(snapshot(), before)
+
     def test_immediate_fk_and_stable_plan_id(self):
         ops, _ = self.db.plan(self.ident)
         self.assertFalse(self.ident.unknown)

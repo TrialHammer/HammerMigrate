@@ -2,8 +2,8 @@
 
 import contextlib
 import io
+import os
 import sqlite3
-import threading
 import unittest
 from unittest.mock import patch
 import zlib
@@ -36,27 +36,27 @@ class ScanningTests(unittest.TestCase):
         return worker.discover_plan(self.cfg, self.job(), self.root / name, fresh=fresh)
 
     def test_parallel_files_match_serial_results_and_reuse_cache(self):
-        for index in range(4):
+        count = 24
+        payload = fixtures.compound(
+            {"Owner": (11, fixtures.ORAW), "Padding": (9, (3, list(range(16000))))}
+        )
+        for index in range(count):
             path = self.server / ("player%d.nbt" % index)
-            path.write_bytes(fixtures.compound({"Owner": (11, fixtures.ORAW)}))
+            path.write_bytes(payload)
         serial, serial_plan = self.scan("serial")
         self.cfg["scanThreads"] = 4
-        barrier = threading.Barrier(4, timeout=10)
-        original = scanning.ScanSession.analyze
-
-        def overlap(session, item, path, raw):
-            barrier.wait()
-            return original(session, item, path, raw)
-
-        with patch.object(scanning.ScanSession, "analyze", overlap):
-            parallel, parallel_plan = self.scan("parallel", fresh=True)
+        parallel, parallel_plan = self.scan("parallel", fresh=True)
+        progress = common.load(self.root / "parallel/progress.json")
+        self.assertEqual(progress["physicalWorkers"], 4)
+        self.assertGreaterEqual(len(progress["physicalWorkerPids"]), 2)
+        self.assertNotIn(os.getpid(), progress["physicalWorkerPids"])
         self.assertTrue(serial["ready"])
         self.assertTrue(parallel["ready"])
         self.assertEqual(serial_plan["actions"], parallel_plan["actions"])
-        self.assertEqual(parallel["coverage"]["coveredFiles"], 4)
+        self.assertEqual(parallel["coverage"]["coveredFiles"], count)
         cached, cached_plan = self.scan("cached")
         self.assertTrue(cached["ready"])
-        self.assertEqual(cached["coverage"]["cacheHits"], 4)
+        self.assertEqual(cached["coverage"]["cacheHits"], count)
         self.assertEqual(parallel_plan["actions"], cached_plan["actions"])
 
     def test_invalid_parallelism_fails_closed(self):
@@ -147,26 +147,26 @@ class ScanningTests(unittest.TestCase):
         path = self.nbt_fixture()
         original = worker.moves
 
-        def add_file(cfg, ident):
+        def add_file(cfg, ident, job_id):
             (self.server / "new.json").write_text("{}")
-            return original(cfg, ident)
+            return original(cfg, ident, job_id)
 
         with patch.object(worker, "moves", side_effect=add_file):
             report, _ = self.scan("added")
         self.assertFalse(report["ready"])
         self.assertIn("s/new.json", report["coverage"]["changedDuringScan"])
 
-        def remove_file(cfg, ident):
+        def remove_file(cfg, ident, job_id):
             (self.server / "new.json").unlink()
-            return original(cfg, ident)
+            return original(cfg, ident, job_id)
 
         with patch.object(worker, "moves", side_effect=remove_file):
             report, _ = self.scan("removed")
         self.assertFalse(report["ready"])
 
-        def edit_file(cfg, ident):
+        def edit_file(cfg, ident, job_id):
             path.write_bytes(fixtures.compound({"Owner": (11, fixtures.ORAW)}))
-            return original(cfg, ident)
+            return original(cfg, ident, job_id)
 
         with patch.object(worker, "moves", side_effect=edit_file):
             report, _ = self.scan("changed")

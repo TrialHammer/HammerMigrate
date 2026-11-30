@@ -77,6 +77,29 @@ class Identity:
                 return rule["role"]
         k = str(key).lower()
         t = table.lower()
+        path = where.lower()
+        if (
+            t == "luckperms_actions"
+            or (t == "xconomyrecord" and k in ("command", "comment"))
+            or (t == "co_command" and k == "message")
+            or (t.startswith("lands_") and path.endswith(".inbox[].vs"))
+            or (t.startswith("lands_") and ".inbox[].vs[]" in path)
+            or (t == "wiki_snapshots" and k == "wikitext" and "/mineistry/" in path)
+        ):
+            return "preserve"
+        if (
+            k == "last-account-name" and "/essentials/userdata/" in path
+            or t == "qs_players" and k == "cachedname"
+            or t == "plan_platforms" and k == "javausername"
+        ):
+            return "name"
+        if (
+            t in ("xconomy", "xconomyrecord") and k == "uid"
+            or t == "xconomyuuid" and k == "duuid"
+            or t == "plan_security" and k == "linked_to_uuid"
+            or k == "knownplayers" and "/realisticseasons/" in path
+        ):
+            return "uuid"
         # Plugin object UUIDs and saved group names are not player identities.
         if t == "playerparticles_group" and k in ("uuid", "name"):
             return "preserve"
@@ -185,7 +208,13 @@ class Identity:
             or isinstance(value, str)
             and value.lower() == self.new.lower()
         )
-        if target and not is_name and role in ("uuid", "name", "unknown"):
+        known_target = (role == "uuid" and raw == self.raw_new) or (
+            role == "name" and isinstance(value, str) and value.lower() == self.new.lower()
+        )
+        if (
+            target and not is_name and role in ("uuid", "name", "unknown")
+            and not (self.merge and known_target)
+        ):
             self.note("collisions", where, value)
         if not is_uuid and not is_name:
             return value
@@ -266,7 +295,7 @@ class Identity:
                     out[new_key] = self.cell(value, table, str(key), location)
             return out
         if isinstance(obj, list):
-            return [
+            out = [
                 (
                     self.structured(v, table, where + "[]", inherited)
                     if isinstance(v, (dict, list))
@@ -274,6 +303,20 @@ class Identity:
                 )
                 for v in obj
             ]
+            if self.merge and (
+                "/realisticseasons/" in where.lower() and where.lower().endswith(".knownplayers")
+                or "cargowhitelist" in table.lower() and inherited == "name"
+            ):
+                seen = False
+                dedup = []
+                for value in out:
+                    if value in (self.new, self.new_uuid):
+                        if seen:
+                            continue
+                        seen = True
+                    dedup.append(value)
+                return dedup
+            return out
         return self.scalar(obj, inherited, where)
 
     @staticmethod

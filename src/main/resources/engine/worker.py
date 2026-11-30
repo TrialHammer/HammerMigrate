@@ -19,6 +19,7 @@ from common import (
     safe_path,
     syncdir,
     ignored_path,
+    parse_json,
 )
 from identity import Identity
 from login import premium_errors
@@ -263,7 +264,7 @@ def build_plan(cfg, job, folder, ident, scan):
                     dict(
                         item,
                         scan="referenced-external-chunk",
-                        parents=external_owners[item["path"]],
+                        parents=sorted(external_owners[item["path"]]),
                         sha256=external_digests[item["path"]],
                         changed=any(a["path"] == item["path"] for a in actions),
                         residualChecked=True,
@@ -280,6 +281,13 @@ def build_plan(cfg, job, folder, ident, scan):
             failed_paths.add(item["path"])
             scan.progress["failedFiles"] += 1
             errors.append({"path": item["path"], "error": str(exc)[:400]})
+    # Completion order varies across scan processes. Persist a stable plan
+    # before appending ordered database steps and physical moves.
+    actions.sort(key=lambda action: action["path"])
+    physical.sort(key=lambda item: item["path"])
+    source_evidence.sort()
+    for notes in (ident.changes, ident.preserved, ident.collisions, ident.unknown):
+        notes.sort(key=lambda hit: (hit["location"], hit["value"]))
     scan.update(
         phase="databases",
         totalDatabases=len(manifest["endpoints"]) + len(file_dbs),
@@ -351,7 +359,31 @@ def build_plan(cfg, job, folder, ident, scan):
             if db:
                 db.rollback()
                 db.close()
-    rename = moves(cfg, ident)
+    rename = moves(cfg, ident, job["id"])
+    planned_files = {a["path"]: a for a in actions if a["kind"] == "file"}
+    for move in rename:
+        if move.get("mergeFileType") != "json":
+            continue
+        source, target = (safe_path(root, move[k]) for k in ("source", "target"))
+        try:
+            before = source.read_bytes()
+            def prepared(relative, path):
+                raw = path.read_bytes()
+                action = planned_files.get(relative)
+                return parse_json((patch_bytes(raw, action["patch"]) if action else raw).decode())
+            old = prepared(move["source"], source)
+            new = prepared(move["target"], target)
+            if not isinstance(old, dict) or not isinstance(new, dict):
+                raise ValueError("Expected two JSON objects for account merge")
+            merged = Identity.merge_maps(old, new)
+            if merged != old:
+                after = (json.dumps(merged, ensure_ascii=False, indent=2) + "\n").encode()
+                if move["source"] in planned_files:
+                    planned_files[move["source"]]["patch"] = patch(before, after)
+                else:
+                    actions.append({"kind": "file", "path": move["source"], "patch": patch(before, after)})
+        except (ValueError, OSError, TypeError) as exc:
+            errors.append({"path": move["source"], "error": "Could not merge account JSON: " + str(exc)})
     actions += rename
     if rename:
         source_evidence.extend(r["source"] for r in rename)

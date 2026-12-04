@@ -70,13 +70,30 @@ def setjobs(cfg, items):
 
 
 def job_identity(cfg, job):
-    return Identity(
+    ident = Identity(
         job["old"],
         job["new"],
         job["premium"],
         cfg.get("fieldRules", []),
         job.get("merge", False),
     )
+    if not ident.premium:
+        return ident
+    permits = [
+        entry for entry in cfg.get("premiumTransfers", [])
+        if entry["old"] == ident.old and entry["new"] == ident.new
+    ]
+    if permits:
+        if len(permits) != 1 or not ident.merge:
+            raise ValueError("A premium transfer requires --merge and exactly one configured permit")
+        source, target = (
+            str(uuid.UUID(permits[0][key]))
+            for key in ("sourcePremiumUuid", "targetPremiumUuid")
+        )
+        if source == target:
+            raise ValueError("A premium transfer requires two different Mojang UUIDs")
+        ident.premium_transfer = {"source": source, "target": target}
+    return ident
 
 
 def endpoint_public(e):
@@ -102,6 +119,8 @@ def premium(ident):
             "Target must use the exact canonical Mojang name, including case"
         )
     ident.premium_uuid = str(uuid.UUID(profile["id"]))
+    if ident.premium_transfer and ident.premium_uuid != ident.premium_transfer["target"]:
+        raise ValueError("Mojang profile no longer matches configured premium transfer target")
 
 
 def path_proof(p):
@@ -315,6 +334,7 @@ def build_plan(cfg, job, folder, ident, scan):
                             "premium": ident.premium,
                             "merge": ident.merge,
                             "premiumUuid": ident.premium_uuid,
+                            "premiumTransfer": ident.premium_transfer,
                         },
                     }
                 )
@@ -533,6 +553,7 @@ def build_plan(cfg, job, folder, ident, scan):
         "targetUuid": ident.new_uuid,
         "premiumLogin": ident.premium,
         "premiumUuid": ident.premium_uuid,
+        "premiumTransfer": ident.premium_transfer,
         "loginConfiguration": manifest.get("login", []),
         "physical": physical,
         "databases": relational,
@@ -561,6 +582,7 @@ def build_plan(cfg, job, folder, ident, scan):
         "job": job,
         "actions": actions,
         "premiumUuid": ident.premium_uuid,
+        "premiumTransfer": ident.premium_transfer,
         "listeners": manifest["listeners"],
     }
     blob = gzip.compress(dumps(payload).encode(), mtime=0)
@@ -607,6 +629,8 @@ def perform(cfg, action, reverse=False, proof=None):
             guard = action.get("identity")
             identity = job_identity(cfg, guard) if guard and not reverse else None
             if identity:
+                if identity.premium_transfer != guard.get("premiumTransfer"):
+                    raise ValueError("Premium transfer permit changed since scan")
                 identity.premium_uuid = guard.get("premiumUuid")
             db.mutate(action["operations"], reverse, identity=identity)
         except Exception:
@@ -658,6 +682,13 @@ def rollback_run(cfg, folder):
 
 
 def apply_run(cfg, folder, plan):
+    if plan.get("premiumTransfer"):
+        identity = job_identity(cfg, plan["job"])
+        if identity.premium_transfer != plan["premiumTransfer"]:
+            raise ValueError("Premium transfer permit changed since scan")
+        premium(identity)
+        if identity.premium_uuid != plan["premiumUuid"]:
+            raise ValueError("Mojang profile changed since scan")
     journal = Journal(folder / "journal.jsonl")
     journal.append("started")
     try:

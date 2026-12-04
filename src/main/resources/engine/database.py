@@ -409,6 +409,27 @@ class Database:
                 return plugin + "_" + suffix
         return name
 
+    def validate_premium_transfer(self, identity, table, uuid_column, premium_column):
+        source = identity.premium_transfer["source"].replace("-", "")
+        target = identity.premium_transfer["target"].replace("-", "")
+        normalize = lambda column: "LOWER(REPLACE(" + self.q(column) + ", '-', ''))"
+        mark = self.mark()
+        rows = self.execute(
+            "SELECT " + self.q(uuid_column) + ", " + self.q(premium_column)
+            + " FROM " + self.q(table)
+            + " WHERE " + normalize(premium_column) + " IN (" + mark + "," + mark + ")"
+            + " OR " + normalize(uuid_column) + "=" + mark,
+            [source, target, identity.new_uuid.replace("-", "")],
+        )["rows"]
+        for row in rows:
+            game = identity.raw_uuid(row[uuid_column])
+            bound = str(row[premium_column] or "").replace("-", "").lower()
+            if game == identity.raw_old and bound == source:
+                continue
+            if game == identity.raw_new and bound in ("", target):
+                continue
+            raise ValueError("Premium transfer conflicts with an existing AuthMe binding")
+
     def plan(self, identity, progress=None):
         ops = []
         inventory = []
@@ -434,6 +455,7 @@ class Database:
             matches = self.rows_for(meta, identity)
             candidate_count = 0
             candidate_rows = []
+            transfer_columns = None
             for row in matches:
                 candidate_rows.append(row)
                 candidate_count += 1
@@ -528,7 +550,15 @@ class Database:
                     for session_col in row:
                         if session_col.lower() in ("islogged", "hassession"):
                             after[session_col] = 0
-                    if (
+                    if identity.premium and identity.premium_transfer:
+                        if semantic.lower() != "authme" or not uuid_col:
+                            raise ValueError("Premium transfer requires an authoritative AuthMe player UUID")
+                        permit = identity.premium_transfer
+                        if (str(bound or "").replace("-", "").lower() != permit["source"].replace("-", "")
+                                or identity.premium_uuid != permit["target"]):
+                            raise ValueError("AuthMe binding does not match the configured premium transfer")
+                        transfer_columns = (uuid_col, prem)
+                    elif (
                         identity.premium
                         and bound
                         and str(bound).replace("-", "").lower()
@@ -582,6 +612,8 @@ class Database:
                     ):
                         operation["method"] = "insert-repoint-delete"
                     changes.append(operation)
+            if transfer_columns:
+                self.validate_premium_transfer(identity, table, *transfer_columns)
             changes = merge_operations(
                 self,
                 identity,
@@ -894,6 +926,7 @@ class Database:
                 identity.merge,
             )
             current_identity.premium_uuid = identity.premium_uuid
+            current_identity.premium_transfer = identity.premium_transfer
             current_ops, _ = self.plan(current_identity)
             if (
                 current_identity.collisions

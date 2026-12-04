@@ -58,6 +58,7 @@ class Identity:
         self.premium = premium
         self.merge = merge
         self.premium_uuid = None
+        self.premium_transfer = None
         self.rules = rules
         self.changes = []
         self.collisions = []

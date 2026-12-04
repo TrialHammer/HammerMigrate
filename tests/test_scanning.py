@@ -142,6 +142,29 @@ class ScanningTests(unittest.TestCase):
         self.assertTrue(third["ready"])
         self.assertEqual(third["coverage"]["cacheHits"], 0)
 
+    def test_empty_regions_are_excluded_dynamically_but_nonempty_headers_are_checked(self):
+        self.nbt_fixture()
+        empty = self.server / "r.0.0.mca"
+        short = self.server / "r.1.0.mca"
+        empty.write_bytes(b"")
+        short.write_bytes(b"partial header")
+        report, _ = self.scan("old")
+        self.assertIn(
+            {"path": "s/r.0.0.mca", "reason": "empty Anvil region file"},
+            report["skipped"],
+        )
+        self.assertEqual([e["path"] for e in report["ignoredScanErrors"]], ["s/r.1.0.mca"])
+
+        (self.server / "r.2.0.mca").write_bytes(b"")
+        empty.write_bytes(fixtures.region_data(fixtures.compound({"Owner": (11, fixtures.ORAW)})))
+        report, plan = self.scan("new")
+        self.assertIn(
+            {"path": "s/r.2.0.mca", "reason": "empty Anvil region file"},
+            report["skipped"],
+        )
+        self.assertNotIn("s/r.0.0.mca", {e["path"] for e in report["skipped"]})
+        self.assertTrue(any(a.get("path") == "s/r.0.0.mca" for a in plan["actions"]))
+
     def test_files_added_removed_or_changed_during_scan_block_readiness(self):
         self.cfg["scanMaxPasses"] = 1
         path = self.nbt_fixture()

@@ -75,7 +75,9 @@ Plan 合并保留旧账号的内部编号，并将目标账号的会话、世界
 
 ## 正版登录
 
-`--premium on` 会查询 Mojang，并要求目标用户名大小写与官方名字一致。原账号已绑定 `premiumUUID` 时，新名字必须属于相同 Mojang UUID。支持的 AuthMe/AuthMeBungee 正版验证配置会更新绑定和代理缓存，并清除旧登录会话。游戏 UUID 使用新用户名计算出的离线 UUID。直连 Paper 要求 `online-mode=false`、`settings.enablePremium=true`、`Hooks.bungeecord=false` 并安装 PacketEvents；无需代理缓存。使用 AuthMeBungee 的网络还需要代理离线 UUID 兼容配置与正版缓存。
+`--premium on` 会查询 Mojang，并要求目标用户名大小写与官方名字一致。原账号已绑定 `premiumUUID` 时，默认要求新名字属于相同 Mojang UUID。支持的 AuthMe/AuthMeBungee 正版验证配置会更新绑定和代理缓存，并清除旧登录会话。游戏 UUID 使用新用户名计算出的离线 UUID。直连 Paper 要求 `online-mode=false`、`settings.enablePremium=true`、`Hooks.bungeecord=false` 并安装 PacketEvents；无需代理缓存。使用 AuthMeBungee 的网络还需要代理离线 UUID 兼容配置与正版缓存。
+
+如果已确认要将账号数据交给另一个正版身份，管理员可在共享配置的 `premiumTransfers` 数组中添加一条记录，字段为 `old`、`new`、`sourcePremiumUuid` 和 `targetPremiumUuid`，填写精确大小写的用户名和两端正版 UUID。任务必须同时指定 `--merge` 和 `--premium on`。扫描核对旧 AuthMe 绑定和目标 Mojang 资料，拒绝已有其他归属的绑定。写入前重新核对目标资料，AuthMe 事务内再次核对绑定。完成后可移除这条许可。
 
 `--premium off` 会清除支持的账号记录中的 `premiumUUID`、移除旧名字的代理正版缓存并清除登录会话。原密码散列随账号保留。使用正版登录需要相应的验证插件和离线 UUID 兼容配置，缺失条件会出现在扫描结果中。
 
@@ -100,7 +102,9 @@ Plan 合并保留旧账号的内部编号，并将目标账号的会话、世界
 
 扫描结束时会重新检查目录、文件属性和数据库发现范围。未处理的身份命中、冲突和常规扫描错误会阻止 `ready=true`。检查 `coverage.complete`、`ready`、`unresolved`、`errors`、冲突以及所有排除记录，并核对配置的服务器、数据库和外部权威数据源是否覆盖实际范围。
 
-扫描器将 region 扫描异常和 SQLite 打开异常记录在 `ignoredScanErrors`，并继续扫描。SQLite 打开后的规划、约束和引用校验失败会阻止迁移。这些记录可能包含未被完整检查的数据，`ready=true` 本身不能证明这些区域或数据库已完成检查。查看报告时须逐项处理这些记录。
+每次发现都会自动跳过 0 字节的普通 `.mca` 文件，在 manifest 的 `skipped` 中记录原因。文件保留原位，一旦写入内容便重新纳入扫描。
+
+扫描器将非空 region 的扫描异常和 SQLite 打开异常记录在 `ignoredScanErrors`，并继续扫描。SQLite 打开后的规划、约束和引用校验失败会阻止迁移。这些记录可能包含未被完整检查的数据，`ready=true` 本身不能证明这些区域或数据库已完成检查。查看报告时须逐项处理这些记录。
 
 检查点按文件摘要、外部区块摘要、玩家身份、字段规则、物理根目录、引擎和 JAR 版本校验。插件清单、节点清单、数据库分工和扫描进程数变化时，保留仍有效的 NBT 检查点。相同条件下再次扫描可复用有效结果，仍会读取文件计算摘要。`--fresh` 强制重新解析。中断时未完成的 manifest 保持未就绪，尚未完成的文件会在后续扫描中重新处理。
 

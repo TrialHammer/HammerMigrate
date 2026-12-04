@@ -7,7 +7,7 @@ import yaml
 from yaml_storage import parse as parse_yaml
 from common import patch, safe_path, sha, ignored_path, parse_json
 import nbt
-from discovery import HISTORY
+from discovery import HISTORY, plan_response_cache
 
 PLAYER_FILES = {"usercache.json", "ops.json", "whitelist.json", "banned-players.json"}
 
@@ -435,6 +435,7 @@ def moves(cfg, ident, job_id=None):
             for name in list(dirs):
                 if (
                     (parent / name).is_symlink()
+                    or plan_response_cache((parent / name).relative_to(root / server))
                     or name in skip
                     or name == "cache"
                     and parent == root / server

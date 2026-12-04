@@ -1,6 +1,6 @@
 """Discover live storage/config endpoints, retaining credential references only."""
 
-import collections, json, os, re, socket, sqlite3, struct, zipfile
+import collections, json, os, re, socket, sqlite3, stat, struct, zipfile
 from pathlib import Path
 import yaml
 from yaml_storage import parse as parse_yaml
@@ -29,6 +29,12 @@ HISTORY = re.compile(
     r"(^|[-_.])(backup|backups|archive|archives|rollback|old)([-_.]|$)|\.dat_old$|\.bak($|[-.])",
     re.I,
 )
+
+
+def plan_response_cache(relative):
+    return tuple(part.casefold() for part in relative.parts) == (
+        "plugins", "plan", "cached_json"
+    )
 
 
 def iter_files(cfg, skipped=None, issues=None):
@@ -60,6 +66,12 @@ def iter_files(cfg, skipped=None, issues=None):
             parent = Path(directory)
             for name in list(dirs):
                 p = parent / name
+                if plan_response_cache(p.relative_to(base)):
+                    skipped.append(
+                        {"path": str(p.relative_to(root)), "reason": "generated Plan web response cache"}
+                    )
+                    dirs.remove(name)
+                    continue
                 if (
                     name in excludes
                     or name == ".assetCache" and p.relative_to(base).parts[:2] == ("plugins", "Nexo")
@@ -108,6 +120,11 @@ def iter_files(cfg, skipped=None, issues=None):
                             {"path": rel, "reason": "symlinked executable/asset"}
                         )
                     continue
+                if p.suffix.lower() == ".mca":
+                    attributes = p.lstat()
+                    if stat.S_ISREG(attributes.st_mode) and attributes.st_size == 0:
+                        skipped.append({"path": rel, "reason": "empty Anvil region file"})
+                        continue
                 # Historical snapshots remain owned by their renamed parent index.
                 if any(
                     x in p.parts for x in ("InventoryRollbackPlus", "CoreProtect")

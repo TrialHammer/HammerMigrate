@@ -157,6 +157,68 @@ class Sandbox(unittest.TestCase):
             ).merge
         )
 
+    def test_approved_premium_transfer_preserves_source_account_and_rolls_back(self):
+        self.db_fixture()
+        db = database.Database(self.cfg, self.endpoint)
+        self.addCleanup(db.close)
+        old_profile, new_profile = (str(uuid.uuid4()) for _ in range(2))
+        db.execute("UPDATE authme SET premiumUUID=? WHERE id=1", (old_profile,))
+        db.execute(
+            "INSERT INTO authme VALUES (2,?,?,?,?,?,?,?)",
+            (NEW.lower(), NEW, NU, None, "target-hash", 1, 1),
+        )
+        db.commit()
+        job = dict(self.job(), premium=True, merge=True)
+        ordinary = worker.job_identity(self.cfg, job)
+        ordinary.premium_uuid = new_profile
+        with self.assertRaisesRegex(ValueError, "another premium identity"):
+            db.plan(ordinary)
+        cfg = dict(self.cfg, premiumTransfers=[{
+            "old": OLD, "new": NEW,
+            "sourcePremiumUuid": old_profile, "targetPremiumUuid": new_profile,
+        }])
+        approved = worker.job_identity(cfg, job)
+        approved.premium_uuid = new_profile
+        ops, _ = db.plan(approved)
+        db.validate(ops)
+        db.mutate(ops, identity=approved)
+        self.assertEqual(db.execute(
+            "SELECT id,uuid,premiumUUID,password,isLogged,hasSession FROM authme"
+        )["rows"], [{
+            "id": 1, "uuid": NU, "premiumUUID": new_profile,
+            "password": "unchanged-hash", "isLogged": 0, "hasSession": 0,
+        }])
+        db.mutate(ops, reverse=True)
+        self.assertTrue(db.matches_projection(ops, "before"))
+
+        db.execute(
+            "INSERT INTO authme VALUES (3,?,?,?,?,?,?,?)",
+            ("othername", "OtherName", common.offline("OtherName"),
+             new_profile.replace("-", ""), "another-hash", 0, 0),
+        )
+        db.commit()
+        with self.assertRaisesRegex(ValueError, "conflicts with an existing AuthMe binding"):
+            db.plan(approved)
+        db.execute("DELETE FROM authme WHERE id=3")
+        db.commit()
+        approved.premium_uuid = str(uuid.uuid4())
+        with self.assertRaisesRegex(ValueError, "does not match the configured premium transfer"):
+            db.plan(approved)
+
+    def test_discovery_skips_plan_response_cache_only(self):
+        from discovery import iter_files
+        from files import moves
+        for subdir in ("Plan/cached_json", "Plan/storage", "Other/cached_json"):
+            d = self.server / "plugins" / subdir
+            d.mkdir(parents=True)
+            (d / (OU + ".json")).write_text("{}")
+        skipped = []
+        scanned = list(iter_files(self.cfg, skipped))
+        self.assertEqual({p.parent.parent.name + "/" + p.parent.name for p in scanned},
+                         {"Plan/storage", "Other/cached_json"})
+        self.assertTrue(any(p["reason"] == "generated Plan web response cache" for p in skipped))
+        self.assertEqual(len(moves(self.cfg, self.ident)), 2)
+
     def test_merge_duplicate_player_files_and_restore_both(self):
         from files import moves
         directory = self.server / "world/playerdata"

@@ -815,7 +815,7 @@ class PackagedTests(unittest.TestCase):
         base.parent.mkdir(parents=True, exist_ok=True)
         url = ("jdbc:h2:file:" if kind == "h2" else "jdbc:hsqldb:file:") + str(base)
         process = subprocess.Popen(
-            ["java", "-cp", str(database.JAR), "ink.ziip.hammer.migrate.JdbcBridge"],
+            ["java", "-cp", str(database.JAR), "ink.ziip.hammer.migrate.core.JdbcBridge"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

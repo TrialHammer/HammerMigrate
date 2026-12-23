@@ -14,7 +14,7 @@ def lz4(raw, encode=False):
             "java",
             "-cp",
             str(JAR),
-            "ink.ziip.hammer.migrate.Codec",
+            "ink.ziip.hammer.migrate.core.Codec",
             "encode" if encode else "decode",
         ],
         input=raw,

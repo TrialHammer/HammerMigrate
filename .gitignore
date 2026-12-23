@@ -4,3 +4,7 @@ __pycache__/
 /verification-work/
 
 /dist/
+
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar

@@ -10,4 +10,4 @@ HammerMigrate 使用以下运行时依赖。依赖随 JAR 打包，Python 标准
 | PyYAML | 6.0.3 | MIT |
 | tomlkit | 0.15.2 | MIT |
 
-Spigot API 和 BungeeCord API 由运行平台提供。构建工具和临时数据库测试实例属于开发环境。
+Paper API 和 BungeeCord API 由运行平台提供。构建工具和临时数据库测试实例属于开发环境。

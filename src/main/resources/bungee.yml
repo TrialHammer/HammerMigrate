@@ -1,5 +1,5 @@
 name: HammerMigrate
 version: 1.0.0
-main: ink.ziip.hammer.migrate.BungeePlugin
+main: ink.ziip.hammer.migrate.platform.bungee.BungeePlugin
 author: ziip
 softDepends: [packetevents]

@@ -340,7 +340,7 @@ def deploy(cfg, args):
         args.jar.resolve()
         if args.jar
         else (
-            bundled if bundled.is_file() else PROJECT / "target/HammerMigrate-1.0.0.jar"
+            bundled if bundled.is_file() else PROJECT / "build/libs/HammerMigrate-1.0.0.jar"
         )
     )
     if args.dry_run:
@@ -351,7 +351,7 @@ def deploy(cfg, args):
                     shared=str(cfg["base"]),
                     servers={n: str(p) for n, p in cfg["servers"].items()},
                     jar=str(jar_path),
-                    build=args.jar is None and (PROJECT / "pom.xml").is_file(),
+                    build=args.jar is None and (PROJECT / "build.gradle.kts").is_file(),
                     installRuntime=not runtime_ready(cfg),
                     state=str(cfg["state"]),
                 ),
@@ -359,9 +359,9 @@ def deploy(cfg, args):
             )
         )
         return
-    if not args.jar and (PROJECT / "pom.xml").is_file():
+    if not args.jar and (PROJECT / "build.gradle.kts").is_file():
         subprocess.run(
-            ["mvn", "-B", "-ntp", "-f", str(PROJECT / "pom.xml"), "clean", "verify"],
+            [str(PROJECT / "gradlew"), "-p", str(PROJECT), "clean", "test", "build"],
             check=True,
         )
     jar = inspect_jar(jar_path)
@@ -519,11 +519,11 @@ def check(cfg):
 def package(args):
     if not args.jar:
         subprocess.run(
-            ["mvn", "-B", "-ntp", "-f", str(PROJECT / "pom.xml"), "clean", "verify"],
+            [str(PROJECT / "gradlew"), "-p", str(PROJECT), "clean", "test", "build"],
             check=True,
         )
     source = (
-        args.jar.resolve() if args.jar else PROJECT / "target/HammerMigrate-1.0.0.jar"
+        args.jar.resolve() if args.jar else PROJECT / "build/libs/HammerMigrate-1.0.0.jar"
     )
     data = inspect_jar(source)
     output = args.output.resolve()

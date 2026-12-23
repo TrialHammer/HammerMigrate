@@ -19,7 +19,7 @@ public final class Main {
     return Path.of(System.getProperty("hammermigrate.config", fallback)).toAbsolutePath();
   }
 
-  static Path queuePath(Path config) throws IOException {
+  public static Path queuePath(Path config) throws IOException {
     config = config.toAbsolutePath().normalize();
     var json = com.google.gson.JsonParser.parseString(Files.readString(config)).getAsJsonObject();
     boolean explicitState = json.has("stateDirectory");

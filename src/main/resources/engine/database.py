@@ -77,7 +77,7 @@ class Database:
                 + (";readonly=true" if readonly else "")
             )
             self.rpc = subprocess.Popen(
-                ["java", "-cp", str(JAR), "ink.ziip.hammer.migrate.JdbcBridge"],
+                ["java", "-cp", str(JAR), "ink.ziip.hammer.migrate.core.JdbcBridge"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

@@ -1,4 +1,4 @@
-package ink.ziip.hammer.migrate;
+package ink.ziip.hammer.migrate.core;
 
 import java.io.*;
 import net.jpountz.lz4.*;

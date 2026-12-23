@@ -1,4 +1,6 @@
-package ink.ziip.hammer.migrate;
+package ink.ziip.hammer.migrate.platform.bungee;
+
+import ink.ziip.hammer.migrate.Main;
 
 import java.nio.file.*;
 import java.util.*;

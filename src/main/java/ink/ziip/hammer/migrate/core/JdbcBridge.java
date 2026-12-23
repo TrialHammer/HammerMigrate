@@ -1,4 +1,4 @@
-package ink.ziip.hammer.migrate;
+package ink.ziip.hammer.migrate.core;
 
 import com.google.gson.*;
 import java.io.*;

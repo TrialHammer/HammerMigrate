@@ -11,6 +11,6 @@ fi
 migration_config=$1
 shift
 migration_project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-migration_jar=${HAMMERMIGRATE_JAR:-"$migration_project/target/HammerMigrate-1.0.0.jar"}
+migration_jar=${HAMMERMIGRATE_JAR:-"$migration_project/build/libs/HammerMigrate-1.0.0.jar"}
 java -jar "$migration_jar" --config "$migration_config" run
 exec "$@"

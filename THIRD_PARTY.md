@@ -1,4 +1,6 @@
-HammerMigrate 使用以下运行时依赖。依赖随 JAR 打包，Python 标准库之外的纯 Python 模块位于 `engine/vendor`，对应许可证与模块一起分发。
+# 第三方依赖
+
+HammerMigrate 将以下运行时依赖随 JAR 分发。纯 Python 模块及对应许可证位于 `engine/vendor/`，Java 依赖由 Shadow 合并。
 
 | 依赖 | 版本 | 许可证 |
 | --- | --- | --- |
@@ -10,4 +12,4 @@ HammerMigrate 使用以下运行时依赖。依赖随 JAR 打包，Python 标准
 | PyYAML | 6.0.3 | MIT |
 | tomlkit | 0.15.2 | MIT |
 
-Paper API 和 BungeeCord API 由运行平台提供。构建工具和临时数据库测试实例属于开发环境。
+Paper 和 BungeeCord 提供各自的平台 API。升级驱动后，需检查 JDBC 服务注册和 HyperSQL 包重定位，验证方法见[验证范围](docs/verification.md)。
